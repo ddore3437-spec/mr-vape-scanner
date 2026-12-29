@@ -496,8 +496,6 @@ const expiry =
     // RICEZIONE DELLA RISPOSTA DA APPS SCRIPT
     window.addEventListener('message', function(event) {
 
-      if (event.source !== resultFrame.contentWindow) return;
-
       const data = event.data;
 
       if (!data || data.type !== 'MRV_SAVE_RESULT') return;
