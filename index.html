@@ -164,6 +164,21 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
+
+    .date-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr;
+  gap: 10px;
+  width: 100%;
+}
+
+.date-fields input {
+  width: 100%;
+  min-width: 0;
+  margin: 15px 0 0;
+  text-align: center;
+  padding: 15px 5px;
+}
   </style>
 </head>
 
@@ -273,6 +288,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
           SALVA
         </button>
 
+        
         <button
           type="button"
           class="secondary"
