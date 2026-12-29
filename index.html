@@ -1,0 +1,181 @@
+
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MR. VAPE | Scanner</title>
+
+  <script src="https://unpkg.com/@zxing/browser@0.1.5/umd/index.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px;
+      background: #101112;
+      color: #f2f2f2;
+      font-family: Arial, sans-serif;
+      text-align: center;
+    }
+
+    .container {
+      max-width: 480px;
+      margin: 35px auto;
+    }
+
+    h2 { letter-spacing: 2px; }
+
+    p { color: #999; }
+
+    video {
+      width: 100%;
+      margin-top: 20px;
+      border-radius: 12px;
+      background: #000;
+    }
+
+    button {
+      width: 100%;
+      padding: 16px;
+      margin-top: 14px;
+      border: 0;
+      border-radius: 8px;
+      background: #e6e6e6;
+      color: #111;
+      font-size: 15px;
+      font-weight: bold;
+    }
+
+    button.secondary {
+      background: #292b2e;
+      color: white;
+    }
+
+    input {
+      width: 100%;
+      padding: 15px;
+      margin-top: 15px;
+      border-radius: 8px;
+      border: 1px solid #444;
+      background: #202225;
+      color: white;
+      font-size: 17px;
+    }
+
+    #status {
+      margin-top: 20px;
+      font-size: 14px;
+      color: #aaa;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h2>MR. VAPE</h2>
+    <p>SCANNER BARCODE</p>
+
+    <video id="video" playsinline muted></video>
+
+    <button id="start">AVVIA FOTOCAMERA</button>
+    <button id="stop" class="secondary">INTERROMPI</button>
+
+    <div id="status">Pronto per la scansione.</div>
+
+    <input id="manual" type="text"
+      placeholder="Oppure inserisci il barcode">
+
+    <button id="send" class="secondary">
+      CONFERMA CODICE
+    </button>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const status = document.getElementById('status');
+
+    let reader = null;
+    let controls = null;
+
+    function stopScanner() {
+      if (controls) {
+        controls.stop();
+        controls = null;
+      }
+
+      if (video.srcObject) {
+        video.srcObject.getTracks().forEach(track => track.stop());
+        video.srcObject = null;
+      }
+    }
+
+    function sendBarcode(barcode) {
+      barcode = String(barcode || '').trim();
+
+      if (!barcode) {
+        status.textContent = 'Inserisci un barcode valido.';
+        return;
+      }
+
+      stopScanner();
+
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage({
+          type: 'MRV_BARCODE',
+          barcode: barcode
+        }, '*');
+
+        status.textContent = 'Codice inviato alla registrazione!';
+      } else {
+        status.textContent =
+          'Finestra originale non disponibile. Copia il codice: ' + barcode;
+      }
+    }
+
+    document.getElementById('start').addEventListener('click', async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Fotocamera non disponibile in questo browser.');
+        }
+
+        if (typeof ZXingBrowser === 'undefined') {
+          throw new Error('Libreria scanner non caricata.');
+        }
+
+        stopScanner();
+
+        status.textContent = 'Avvio fotocamera...';
+
+        reader = new ZXingBrowser.BrowserMultiFormatReader();
+
+        controls = await reader.decodeFromVideoDevice(
+          undefined,
+          video,
+          (result, error) => {
+            if (result) {
+              sendBarcode(result.getText());
+            }
+          }
+        );
+
+        status.textContent = 'Inquadra il codice a barre.';
+
+      } catch (error) {
+        stopScanner();
+        status.textContent = 'Errore: ' + error.message;
+      }
+    });
+
+    document.getElementById('stop').addEventListener('click', () => {
+      stopScanner();
+      status.textContent = 'Scansione interrotta.';
+    });
+
+    document.getElementById('send').addEventListener('click', () => {
+      sendBarcode(document.getElementById('manual').value);
+    });
+  </script>
+</body>
+</html>
