@@ -46,6 +46,7 @@
       color: #111;
       font-size: 15px;
       font-weight: bold;
+      cursor: pointer;
     }
 
     button.secondary {
@@ -53,7 +54,12 @@
       color: white;
     }
 
-    input {
+    button:disabled {
+      opacity: .5;
+      cursor: wait;
+    }
+
+    input, select {
       width: 100%;
       padding: 15px;
       margin-top: 15px;
@@ -62,6 +68,16 @@
       background: #202225;
       color: white;
       font-size: 17px;
+      color-scheme: dark;
+    }
+
+    label {
+      display: block;
+      text-align: left;
+      margin-top: 20px;
+      color: #bbb;
+      font-size: 13px;
+      letter-spacing: 1px;
     }
 
     #status {
@@ -69,36 +85,177 @@
       font-size: 14px;
       color: #aaa;
     }
+
+    .hidden { display: none !important; }
+
+    .barcode-display {
+      padding: 15px;
+      margin-top: 20px;
+      border-radius: 8px;
+      background: #202225;
+      color: #e6e6e6;
+      font-size: 20px;
+      letter-spacing: 2px;
+      overflow-wrap: anywhere;
+    }
+
+    .save-button {
+      background: #e6e6e6;
+      color: #111;
+      margin-top: 25px;
+    }
+
+    #toast {
+      position: fixed;
+      bottom: 25px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      width: calc(100% - 40px);
+      max-width: 420px;
+      padding: 16px;
+      border-radius: 9px;
+      background: #292b2e;
+      color: white;
+      font-size: 14px;
+      opacity: 0;
+      transition: .25s;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
   </style>
 </head>
 
 <body>
+
   <div class="container">
+
     <h2>MR. VAPE</h2>
     <p>SCANNER BARCODE</p>
 
-    <video id="video" playsinline muted></video>
+    <!-- SCHERMATA SCANNER -->
+    <section id="scanner-screen">
 
-    <button id="start">AVVIA FOTOCAMERA</button>
-    <button id="stop" class="secondary">INTERROMPI</button>
+      <video id="video" playsinline muted></video>
 
-    <div id="status">Pronto per la scansione.</div>
+      <button id="start">AVVIA FOTOCAMERA</button>
 
-    <input id="manual" type="text"
-      placeholder="Oppure inserisci il barcode">
+      <button id="stop" class="secondary">
+        INTERROMPI
+      </button>
 
-    <button id="send" class="secondary">
-      CONFERMA CODICE
-    </button>
+      <div id="status">Pronto per la scansione.</div>
+
+      <input
+        id="manual"
+        type="text"
+        placeholder="Oppure inserisci il barcode"
+        autocomplete="off"
+      >
+
+      <button id="send" class="secondary">
+        CONFERMA CODICE
+      </button>
+
+    </section>
+
+    <!-- SCHERMATA REGISTRAZIONE -->
+    <section id="form-screen" class="hidden">
+
+      <h3>REGISTRA SCADENZA</h3>
+
+      <p>Verifica i dati e completa la registrazione.</p>
+
+      <div class="barcode-display" id="barcode-display"></div>
+
+      <form id="registration-form">
+
+        <input type="hidden" id="barcode" name="barcode">
+
+        <label for="expiry">DATA DI SCADENZA</label>
+        <input
+          type="date"
+          id="expiry"
+          name="dataScadenza"
+          required
+        >
+
+        <label for="quantity">QUANTITÀ</label>
+        <input
+          type="number"
+          id="quantity"
+          name="quantita"
+          min="1"
+          step="1"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          placeholder="Inserisci quantità"
+          required
+        >
+
+        <label for="operator">OPERATORE</label>
+        <select id="operator" name="operatore" required>
+          <option value="">Seleziona operatore</option>
+          <option value="Davide">Davide</option>
+          <option value="Sandro">Sandro</option>
+          <option value="Giulia">Giulia</option>
+          <option value="Cristian">Cristian</option>
+        </select>
+
+        <button type="submit" class="save-button" id="save">
+          SALVA
+        </button>
+
+        <button
+          type="button"
+          class="secondary"
+          id="back"
+        >
+          TORNA ALLO SCANNER
+        </button>
+
+      </form>
+
+    </section>
+
   </div>
 
+  <div id="toast"></div>
+
+  <!-- FRAME NASCOSTO PER LA COMUNICAZIONE CON APPS SCRIPT -->
+  <iframe
+    id="result-frame"
+    name="result-frame"
+    class="hidden"
+  ></iframe>
+
   <script>
+    // INDIRIZZO DELLA WEB APP GOOGLE APPS SCRIPT
+    const SCRIPT_URL =
+      'https://script.google.com/macros/s/AKfycbxpV3JKAWtAxqo07BxXDT6_peljIcc_Hax-zQZlXwNxWsjx9h4_AnmAcNP9LbRdE60M/exec';
+
     const video = document.getElementById('video');
     const status = document.getElementById('status');
 
+    const scannerScreen = document.getElementById('scanner-screen');
+    const formScreen = document.getElementById('form-screen');
+
+    const registrationForm =
+      document.getElementById('registration-form');
+
+    const resultFrame =
+      document.getElementById('result-frame');
+
     let reader = null;
     let controls = null;
+    let saving = false;
+    let toastTimer = null;
 
+    // ARRESTA LA FOTOCAMERA
     function stopScanner() {
       if (controls) {
         controls.stop();
@@ -111,29 +268,158 @@
       }
     }
 
-    function sendBarcode(barcode) {
+    // NOTIFICA TEMPORANEA
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+
+      toast.textContent = message;
+      toast.classList.add('show');
+
+      clearTimeout(toastTimer);
+
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('show');
+      }, 3000);
+    }
+
+    // MOSTRA IL MODULO DOPO LA SCANSIONE
+    function showRegistrationForm(barcode) {
       barcode = String(barcode || '').trim();
 
       if (!barcode) {
-        status.textContent = 'Inserisci un barcode valido.';
+        status.textContent = 'Barcode non valido.';
         return;
       }
 
       stopScanner();
 
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage({
-          type: 'MRV_BARCODE',
-          barcode: barcode
-        }, '*');
+      document.getElementById('barcode').value = barcode;
+      document.getElementById('barcode-display').textContent =
+        barcode;
 
-        status.textContent = 'Codice inviato alla registrazione!';
-      } else {
-        status.textContent =
-          'Finestra originale non disponibile. Copia il codice: ' + barcode;
+      registrationForm.reset();
+      document.getElementById('barcode').value = barcode;
+
+      scannerScreen.classList.add('hidden');
+      formScreen.classList.remove('hidden');
+
+      saving = false;
+      document.getElementById('save').disabled = false;
+      document.getElementById('save').textContent = 'SALVA';
+
+      document.getElementById('expiry').focus();
+    }
+
+    // TORNA ALLA SCHERMATA SCANNER
+    function returnToScanner(message) {
+      registrationForm.reset();
+
+      formScreen.classList.add('hidden');
+      scannerScreen.classList.remove('hidden');
+
+      status.textContent = 'Pronto per una nuova scansione.';
+
+      if (message) {
+        showToast(message);
       }
     }
 
+    // INVIO DELLA REGISTRAZIONE
+    registrationForm.addEventListener('submit', function(event) {
+      event.preventDefault();
+
+      if (saving) return;
+
+      const barcode = document.getElementById('barcode').value;
+      const expiry = document.getElementById('expiry').value;
+      const quantity = document.getElementById('quantity').value;
+      const operator = document.getElementById('operator').value;
+
+      if (!barcode || !expiry || !quantity || !operator) {
+        showToast('Completa tutti i campi.');
+        return;
+      }
+
+      if (!Number.isInteger(Number(quantity)) || Number(quantity) < 1) {
+        showToast('Inserisci una quantità valida.');
+        return;
+      }
+
+      saving = true;
+
+      const saveButton = document.getElementById('save');
+
+      saveButton.disabled = true;
+      saveButton.textContent = 'SALVATAGGIO...';
+
+      const form = document.createElement('form');
+
+      form.method = 'POST';
+      form.action = SCRIPT_URL;
+      form.target = 'result-frame';
+      form.acceptCharset = 'UTF-8';
+
+      const values = {
+        barcode: barcode,
+        dataScadenza: expiry,
+        quantita: quantity,
+        operatore: operator
+      };
+
+      Object.entries(values).forEach(([name, value]) => {
+        const input = document.createElement('input');
+
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value;
+
+        form.appendChild(input);
+      });
+
+      document.body.appendChild(form);
+      form.submit();
+      form.remove();
+
+      // TIMEOUT DI SICUREZZA
+      setTimeout(() => {
+        if (saving) {
+          saving = false;
+          saveButton.disabled = false;
+          saveButton.textContent = 'RIPROVA SALVATAGGIO';
+
+          showToast(
+            'Nessuna conferma ricevuta. Verifica la connessione e riprova.'
+          );
+        }
+      }, 20000);
+    });
+
+    // RICEZIONE DELLA RISPOSTA DA APPS SCRIPT
+    window.addEventListener('message', function(event) {
+
+      if (event.source !== resultFrame.contentWindow) return;
+
+      const data = event.data;
+
+      if (!data || data.type !== 'MRV_SAVE_RESULT') return;
+
+      if (!saving) return;
+
+      saving = false;
+
+      if (data.successo) {
+        returnToScanner('Scadenza inviata al PC!');
+      } else {
+        const saveButton = document.getElementById('save');
+
+        saveButton.disabled = false;
+        saveButton.textContent = 'RIPROVA SALVATAGGIO';
+
+        showToast(data.messaggio || 'Errore durante il salvataggio.');
+      }
+    });
+
+    // AVVIO FOTOCAMERA
     document.getElementById('start').addEventListener('click', async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
@@ -155,7 +441,7 @@
           video,
           (result, error) => {
             if (result) {
-              sendBarcode(result.getText());
+              showRegistrationForm(result.getText());
             }
           }
         );
@@ -168,14 +454,25 @@
       }
     });
 
+    // INTERROMPI SCANSIONE
     document.getElementById('stop').addEventListener('click', () => {
       stopScanner();
       status.textContent = 'Scansione interrotta.';
     });
 
+    // INSERIMENTO MANUALE
     document.getElementById('send').addEventListener('click', () => {
-      sendBarcode(document.getElementById('manual').value);
+      showRegistrationForm(
+        document.getElementById('manual').value
+      );
     });
+
+    // TORNA ALLO SCANNER DAL MODULO
+    document.getElementById('back').addEventListener('click', () => {
+      returnToScanner('');
+    });
+
   </script>
+
 </body>
 </html>
