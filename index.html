@@ -60,16 +60,29 @@
     }
 
     input, select {
-      width: 100%;
-      padding: 15px;
-      margin-top: 15px;
-      border-radius: 8px;
-      border: 1px solid #444;
-      background: #202225;
-      color: white;
-      font-size: 17px;
-      color-scheme: dark;
-    }
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 15px 0 0;
+  padding: 15px;
+  border-radius: 8px;
+  border: 1px solid #444;
+  background: #202225;
+  color: white;
+  font-size: 17px;
+  color-scheme: dark;
+}
+
+input[type="date"] {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: block;
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+}
 
     label {
       display: block;
