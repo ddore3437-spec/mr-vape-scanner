@@ -213,13 +213,39 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
         <input type="hidden" id="barcode" name="barcode">
 
-        <label for="expiry">DATA DI SCADENZA</label>
-        <input
-          type="date"
-          id="expiry"
-          name="dataScadenza"
-          required
-        >
+        <label>DATA DI SCADENZA</label>
+
+<div class="date-fields">
+  <input
+    type="number"
+    id="expiry-day"
+    placeholder="GG"
+    min="1"
+    max="31"
+    inputmode="numeric"
+    required
+  >
+
+  <input
+    type="number"
+    id="expiry-month"
+    placeholder="MM"
+    min="1"
+    max="12"
+    inputmode="numeric"
+    required
+  >
+
+  <input
+    type="number"
+    id="expiry-year"
+    placeholder="AAAA"
+    min="2026"
+    max="2100"
+    inputmode="numeric"
+    required
+  >
+</div>
 
         <label for="quantity">QUANTITÀ</label>
         <input
