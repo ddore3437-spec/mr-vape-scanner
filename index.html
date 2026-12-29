@@ -410,7 +410,27 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       if (saving) return;
 
       const barcode = document.getElementById('barcode').value;
-      const expiry = document.getElementById('expiry').value;
+      const day = Number(document.getElementById('expiry-day').value);
+const month = Number(document.getElementById('expiry-month').value);
+const year = Number(document.getElementById('expiry-year').value);
+
+// Verifica che la data esista realmente
+const date = new Date(Date.UTC(year, month - 1, day));
+
+if (
+  date.getUTCFullYear() !== year ||
+  date.getUTCMonth() !== month - 1 ||
+  date.getUTCDate() !== day
+) {
+  showToast('Inserisci una data di scadenza valida.');
+  return;
+}
+
+// Formato richiesto da Google Sheets: YYYY-MM-DD
+const expiry =
+  String(year).padStart(4, '0') + '-' +
+  String(month).padStart(2, '0') + '-' +
+  String(day).padStart(2, '0');
       const quantity = document.getElementById('quantity').value;
       const operator = document.getElementById('operator').value;
 
