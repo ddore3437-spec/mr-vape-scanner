@@ -188,7 +188,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   <div class="container">
 
     <h2>MR. VAPE</h2>
-    <p>SCANNER BARCODE</p>
+    <p>SCANNER BARCODE · v2.1</p>
 
 <section id="scanner-auth"><h3>Accesso punto vendita</h3><form id="scanner-auth-form"><label for="scanner-user">NOME UTENTE</label><input id="scanner-user" autocomplete="username" required><label for="scanner-password">PASSWORD</label><input id="scanner-password" type="password" autocomplete="current-password" required><label class="scanner-remember"><input id="scanner-remember" type="checkbox"> Ricordami per 30 giorni</label><button id="scanner-login-submit" type="submit">ACCEDI</button><p id="scanner-auth-status" role="status"></p></form></section><button id="scanner-logout" class="secondary hidden" type="button">ESCI</button>
     <!-- SCHERMATA SCANNER -->
@@ -307,12 +307,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
   <div id="toast"></div>
 
-  <!-- FRAME NASCOSTO PER LA COMUNICAZIONE CON APPS SCRIPT -->
-  <iframe
-    id="result-frame"
-    name="result-frame"
-    class="hidden"
-  ></iframe>
+  <!-- Ogni richiesta usa un iframe distinto, creato dal codice. -->
+  <div id="transport-host" aria-hidden="true" style="position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none"></div>
 
   <script>
     // INDIRIZZO DELLA WEB APP GOOGLE APPS SCRIPT
@@ -328,16 +324,13 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     const registrationForm =
       document.getElementById('registration-form');
 
-    const resultFrame =
-      document.getElementById('result-frame');
-
     let reader = null;
     let controls = null;
     let saving = false;
     let toastTimer = null;
 
     const authKey='mrv_cuneo_scanner_session_v2';
-    let scanToken='', activeRequest='', requestTimer=null;
+    let scanToken='', activeRequest='', requestTimer=null, requestFrame=null, requestForm=null;
     const get=id=>document.getElementById(id);
     function saveToken(token,remember){
       try{localStorage.removeItem(authKey);sessionStorage.removeItem(authKey);if(token)(remember?localStorage:sessionStorage).setItem(authKey,token);}catch(e){}
@@ -348,19 +341,52 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     function nonce(){
       return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
     }
-    function postScanner(values,onTimeout){
-      const request=nonce();activeRequest=request;values.nonce=request;
+    function clearTransport(){
       clearTimeout(requestTimer);
-      const f=document.createElement('form');f.method='POST';f.action=SCRIPT_URL;f.target='result-frame';f.acceptCharset='UTF-8';
-      for(const [name,value] of Object.entries(values)){const i=document.createElement('input');i.type='hidden';i.name=name;i.value=value;f.appendChild(i);}
-      document.body.appendChild(f);f.submit();f.remove();
-      requestTimer=setTimeout(()=>{if(activeRequest===request){activeRequest='';onTimeout();}},25000);
+      if(requestForm){requestForm.remove();requestForm=null;}
+      if(requestFrame){requestFrame.remove();requestFrame=null;}
+      activeRequest='';
+    }
+    function postScanner(values,onTimeout){
+      clearTransport();
+      const request=nonce(), frameName='mrv_response_'+request;
+      activeRequest=request;
+      const frame=document.createElement('iframe');
+      frame.setAttribute('name',frameName);
+      frame.setAttribute('title','Risposta server');
+      frame.setAttribute('width','1');
+      frame.setAttribute('height','1');
+      frame.setAttribute('tabindex','-1');
+      // Un nuovo browsing context evita il riutilizzo del frame cross-origin del login.
+      const host=get('transport-host');
+      host.appendChild(frame);requestFrame=frame;
+      const f=document.createElement('form');
+      f.setAttribute('method','POST');
+      f.setAttribute('action',SCRIPT_URL+'?mrvRequest='+encodeURIComponent(request));
+      f.setAttribute('target',frameName);
+      f.setAttribute('accept-charset','UTF-8');
+      f.setAttribute('autocomplete','off');
+      for(const [name,value] of Object.entries({...values,nonce:request})){
+        const i=document.createElement('input');
+        i.type='hidden';i.name=name;i.value=value;f.appendChild(i);
+      }
+      host.appendChild(f);requestForm=f;
+      requestTimer=setTimeout(()=>{
+        if(activeRequest!==request)return;
+        clearTransport();onTimeout('timeout');
+      },60000);
+      try {
+        // Il form e il frame restano nel DOM fino alla risposta.
+        HTMLFormElement.prototype.submit.call(f);
+      }catch(error){
+        clearTransport();onTimeout('submit');
+      }
     }
     function lockScanner(message){
-      scanToken='';saveToken('',false);stopScanner();saving=false;clearTimeout(requestTimer);activeRequest='';
+      scanToken='';saveToken('',false);stopScanner();saving=false;clearTransport();
       get('scanner-auth').classList.remove('hidden');get('scanner-logout').classList.add('hidden');
       scannerScreen.classList.add('hidden');formScreen.classList.add('hidden');
-      get('scanner-login-submit').disabled=false;get('scanner-password').value='';get('scanner-auth-status').textContent=message||'';
+      get('scanner-login-submit').disabled=false;get('scanner-password').value='';get('scanner-auth-status').textContent=message||'';get('back').disabled=false;
     }
     function unlockScanner(data,remember){
       scanToken=data.token;
@@ -417,7 +443,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
     // MOSTRA IL MODULO DOPO LA SCANSIONE
     function showRegistrationForm(barcode) {
-      if(!scanToken)return;
+      if(!scanToken||saving||!formScreen.classList.contains('hidden'))return;
       barcode = String(barcode || '').trim();
 
       if (!barcode) {
@@ -439,6 +465,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
       saving = false;
       document.getElementById('save').disabled = false;
+      get('back').disabled=false;
       document.getElementById('save').textContent = 'SALVA';
 
       document.getElementById('expiry-day').focus();
@@ -505,10 +532,11 @@ const expiry =
 
       saveButton.disabled = true;
       saveButton.textContent = 'SALVATAGGIO...';
+      get('back').disabled=true;
 
-      postScanner({action:'save',token:scanToken,barcode,dataScadenza:expiry,quantita:quantity,operatore:operator},()=>{
-        saving=false;saveButton.disabled=false;saveButton.textContent='VERIFICA E RIPROVA';
-        showToast('Nessuna conferma. Controlla se la registrazione è già presente prima di riprovare.');
+      postScanner({action:'save',token:scanToken,barcode,dataScadenza:expiry,quantita:quantity,operatore:operator},(reason)=>{
+        saving=false;saveButton.disabled=false;get('back').disabled=false;saveButton.textContent='VERIFICA E RIPROVA';
+        showToast(reason==='submit'?'Impossibile inviare la richiesta dal browser.':'Nessuna conferma entro 60 secondi. Controlla l’archivio prima di riprovare.');
       });
     });
 
@@ -517,14 +545,14 @@ const expiry =
       if(!/^https:\/\/(?:script\.google\.com|(?:[a-z0-9-]+-)?script\.googleusercontent\.com)$/i.test(event.origin))return;
       const data=event.data;
       if(!data||!activeRequest||data.nonce!==activeRequest||!['MRV_LOGIN_RESULT','MRV_SAVE_RESULT','MRV_LOGOUT_RESULT'].includes(data.type))return;
-      activeRequest='';clearTimeout(requestTimer);
+      clearTransport();
       if(data.type==='MRV_LOGOUT_RESULT')return;
       if(data.type==='MRV_LOGIN_RESULT'){
         get('scanner-login-submit').disabled=false;
         if(data.successo)unlockScanner(data,loginRemember);else lockScanner(String(data.messaggio||'Accesso non riuscito').replace('MRV_AUTH_REQUIRED','Accedi per continuare.'));
         return;
       }
-      if(!saving)return;saving=false;
+      if(!saving)return;saving=false;get('back').disabled=false;
       if(data.successo){returnToScanner('Scadenza inviata al PC!');return;}
       if(String(data.messaggio).includes('MRV_AUTH_REQUIRED')){lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
       get('save').disabled=false;get('save').textContent='RIPROVA SALVATAGGIO';
@@ -582,6 +610,7 @@ const expiry =
 
     // TORNA ALLO SCANNER DAL MODULO
     document.getElementById('back').addEventListener('click', () => {
+      if(saving)return;
       returnToScanner('');
     });
 
