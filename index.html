@@ -187,6 +187,9 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   padding: 15px 5px;
 }
   .scanner-remember{display:flex;align-items:center;gap:8px;margin:12px 0}.scanner-remember input{width:18px;height:18px;margin:0}#scanner-auth input:not([type=checkbox]){width:100%;margin-bottom:12px}#scanner-logout{font-size:12px;padding:10px;margin-bottom:12px}
+#scan-offline{border:1px solid #ffc45b66;background:#201b13;border-radius:12px;padding:12px;margin:12px 0;color:#ffe1a3;font-size:13px;text-align:left}
+#scan-offline button{margin-top:8px;width:100%;font-size:12px}
+#scan-offline-items{font-size:12px;line-height:1.55;overflow-wrap:anywhere}
 </style>
 </head>
 
@@ -198,6 +201,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     <p>SCANNER BARCODE · v2.1</p>
 
 <section id="scanner-auth"><h3>Accesso punto vendita</h3><form id="scanner-auth-form"><label for="scanner-user">NOME UTENTE</label><input id="scanner-user" autocomplete="username" required><label for="scanner-password">PASSWORD</label><input id="scanner-password" type="password" autocomplete="current-password" required><label class="scanner-remember"><input id="scanner-remember" type="checkbox"> Ricordami per 30 giorni</label><button id="scanner-login-submit" type="submit">ACCEDI</button><p id="scanner-auth-status" role="status"></p></form></section><button id="scanner-logout" class="secondary hidden" type="button">ESCI</button>
+<section id="scan-offline" class="hidden"><strong id="scan-offline-status"></strong><p id="scan-offline-items"></p><button id="scan-offline-retry" type="button">Sincronizza ora</button><button id="scan-offline-discard" type="button" class="secondary hidden">Rimuovi operazioni bloccate</button></section>
     <!-- SCHERMATA SCANNER -->
     <section id="scanner-screen" class="hidden">
 
@@ -352,6 +356,36 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     const authKey='mrv_cuneo_scanner_session_v2';
     let scanToken='', activeRequest='', requestTimer=null, requestFrame=null, requestForm=null;
     const get=id=>document.getElementById(id);
+    const scanQueueKey='mrv_scanner_offline_v1';let scanQueue=[],scanQueueStorage=true,scanQueuedId='',scanReplay=false,scanUntil=0;
+    try{const x=JSON.parse(sessionStorage.getItem(scanQueueKey)||'[]');if(Array.isArray(x))scanQueue=x.filter(j=>j&&j.requestId&&j.barcode);}catch(e){scanQueueStorage=false;}
+    function saveScanQueue(){
+      try{sessionStorage.setItem(scanQueueKey,JSON.stringify(scanQueue));scanQueueStorage=true;}catch(e){scanQueueStorage=false;}
+      renderScanQueue();
+    }
+    function renderScanQueue(){
+      get('scan-offline').classList.toggle('hidden',!scanToken||(!scanQueue.length&&navigator.onLine));
+      get('scan-offline-status').textContent=(!navigator.onLine?'Modalità offline · ':'')+scanQueue.length+' registrazioni in coda';
+      get('scan-offline-items').textContent=(scanQueue.length?scanQueue.map(j=>j.barcode+' · '+j.dataScadenza+(j.error?' · '+j.error:'')).join('\n')+'\n':'')+'Mantieni la scheda aperta fino alla conferma.'+(!scanQueueStorage?' Coda solo in memoria.':'');
+      get('scan-offline-items').style.whiteSpace='pre-line';
+      get('scan-offline-retry').disabled=!navigator.onLine||!!activeRequest||saving;
+      get('scan-offline-discard').classList.toggle('hidden',!scanQueue.some(j=>j.blocked));
+    }
+    function replayScanQueue(){
+      if(!scanToken||!navigator.onLine||activeRequest||saving||lookupPending||identifyPending||!formScreen.classList.contains('hidden'))return;
+      if(scanUntil&&Date.now()>=scanUntil){lockScanner('Sessione scaduta. Accedi nuovamente per sincronizzare.');return;}
+      const job=scanQueue.find(j=>!j.blocked&&(!j.nextAt||j.nextAt<=Date.now()));
+      if(!job)return;
+      scanReplay=true;scanQueuedId=job.requestId;
+      postScanner({action:'save',token:scanToken,barcode:job.barcode,dataScadenza:job.dataScadenza,quantita:job.quantita,operatore:job.operatore,requestId:job.requestId},()=>{scanReplay=false;scanQueuedId='';job.nextAt=Date.now()+15000;saveScanQueue();});
+      renderScanQueue();
+    }
+    get('scan-offline-retry').addEventListener('click',()=>{scanQueue.forEach(j=>{j.blocked=false;j.nextAt=0;j.error='';});saveScanQueue();replayScanQueue();});
+    get('scan-offline-discard').addEventListener('click',()=>{if(activeRequest||saving)return;if(confirm('Rimuovere le operazioni bloccate? Controlla prima l’archivio.')){scanQueue=scanQueue.filter(j=>!j.blocked);saveScanQueue();}});
+    window.addEventListener('online',()=>{scanQueue.forEach(j=>{if(!j.blocked)j.nextAt=0;});renderScanQueue();replayScanQueue();});
+    window.addEventListener('offline',()=>{renderScanQueue();});
+    window.addEventListener('beforeunload',e=>{if(scanQueue.length){e.preventDefault();e.returnValue='';}});
+    setInterval(()=>{if(scanToken){replayScanQueue();renderScanQueue();}},15000);
+
     function saveToken(token,remember){
       try{localStorage.removeItem(authKey);sessionStorage.removeItem(authKey);if(token)(remember?localStorage:sessionStorage).setItem(authKey,token);}catch(e){}
     }
@@ -403,18 +437,18 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       }
     }
     function lockScanner(message){
-      scanToken='';saveToken('',false);stopScanner();saving=false;lookupPending=false;identifyPending=false;identifyAfterSave=false;get('scan-identify').classList.add('hidden');get('scan-identify-form').reset();clearTransport();
+      scanToken='';scanUntil=0;scanReplay=false;scanQueuedId='';get('scan-offline').classList.add('hidden');saveToken('',false);stopScanner();saving=false;lookupPending=false;identifyPending=false;identifyAfterSave=false;get('scan-identify').classList.add('hidden');get('scan-identify-form').reset();clearTransport();
       get('scanner-auth').classList.remove('hidden');get('scanner-logout').classList.add('hidden');
       scannerScreen.classList.add('hidden');formScreen.classList.add('hidden');
       get('scanner-login-submit').disabled=false;get('scanner-password').value='';get('scanner-auth-status').textContent=message||'';get('back').disabled=false;
     }
     function unlockScanner(data,remember){
-      scanToken=data.token;
+      scanToken=data.token;scanUntil=Number(data.until)||0;
       if(remember!==null)saveToken(scanToken,remember);
       get('scanner-password').value='';get('scanner-auth').classList.add('hidden');get('scanner-logout').classList.remove('hidden');
       const select=get('operator');select.replaceChildren(new Option('Seleziona operatore',''));
       (data.operatori||[]).forEach(name=>select.add(new Option(name,name)));
-      returnToScanner('');
+      returnToScanner('');renderScanQueue();replayScanQueue();
     }
     let loginRemember=null;
     get('scanner-auth-form').addEventListener('submit',e=>{
@@ -425,6 +459,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       postScanner(payload,()=>{get('scanner-login-submit').disabled=false;get('scanner-auth-status').textContent='Nessuna risposta. Riprova.';});
     });
     get('scanner-logout').addEventListener('click',()=>{
+      if(scanQueue.length){showToast('Sincronizza la coda prima di uscire.');return;}
       const token=scanToken;lockScanner('Disconnessione effettuata.');
       if(token)postScanner({action:'logout',token},()=>{});
     });
@@ -490,6 +525,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       });
     });
     function lookupScanProduct(barcode){
+      if(!navigator.onLine){get('scan-lookup').textContent='Verifica barcode al ritorno online.';return;}
       lookupPending=true;get('save').disabled=true;get('scan-lookup').textContent='Verifica barcode…';
       postScanner({action:'lookup',token:scanToken,barcode},()=>{
         lookupPending=false;get('save').disabled=false;get('scan-lookup').textContent='Verifica non disponibile: puoi comunque salvare.';
@@ -498,6 +534,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     // MOSTRA IL MODULO DOPO LA SCANSIONE
     function showRegistrationForm(barcode) {
       if(!scanToken||saving||!formScreen.classList.contains('hidden'))return;
+      if(scanReplay){status.textContent='Sincronizzazione in corso, attendi…';return;}
+      if(scanUntil&&Date.now()>=scanUntil){lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
       barcode = String(barcode || '').trim();
 
       if (!barcode) {
@@ -592,9 +630,14 @@ const expiry =
       saveButton.textContent = 'SALVATAGGIO...';
       get('back').disabled=true;
 
-      postScanner({action:'save',token:scanToken,barcode,dataScadenza:expiry,quantita:quantity,operatore:operator},(reason)=>{
-        saving=false;saveButton.disabled=false;get('back').disabled=false;saveButton.textContent='VERIFICA E RIPROVA';
-        showToast(reason==='submit'?'Impossibile inviare la richiesta dal browser.':'Nessuna conferma entro 60 secondi. Controlla l’archivio prima di riprovare.');
+      if(scanUntil&&Date.now()>=scanUntil){saving=false;lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
+      if(scanQueue.length>=100){saving=false;saveButton.disabled=false;get('back').disabled=false;saveButton.textContent='SALVA';showToast('Coda piena. Sincronizza prima di continuare.');return;}
+      const job={requestId:'MRV-'+nonce(),barcode,dataScadenza:expiry,quantita:quantity,operatore:operator,blocked:false,nextAt:0};
+      scanQueue.push(job);saveScanQueue();
+      if(!navigator.onLine){saving=false;get('back').disabled=false;returnToScanner('Scadenza in coda locale. Verrà inviata online.');return;}
+      scanQueuedId=job.requestId;
+      postScanner({action:'save',token:scanToken,barcode,dataScadenza:expiry,quantita:quantity,operatore:operator,requestId:job.requestId},()=>{
+        saving=false;scanQueuedId='';get('back').disabled=false;job.nextAt=Date.now()+15000;saveScanQueue();returnToScanner('Nessuna conferma: scadenza conservata in coda per il nuovo tentativo.');
       });
     });
 
@@ -630,11 +673,21 @@ const expiry =
         get('scan-lookup').textContent='✓ '+data.risultato.nomeProdotto;
         finishScanIdentify('Scadenza inviata al PC · prodotto identificato!');return;
       }
-      if(!saving)return;saving=false;get('back').disabled=false;
+      const job=scanQueue.find(j=>j.requestId===scanQueuedId), wasReplay=scanReplay;
+      scanReplay=false;scanQueuedId='';saving=false;get('back').disabled=false;
+      if(job){
+        if(data.successo)scanQueue=scanQueue.filter(j=>j.requestId!==job.requestId);
+        else if(!String(data.messaggio).includes('MRV_AUTH_REQUIRED')){job.blocked=true;job.error=data.messaggio||'Errore server';}
+        saveScanQueue();
+      }
+      if(wasReplay){
+        if(String(data.messaggio).includes('MRV_AUTH_REQUIRED')){lockScanner('Sessione scaduta. Accedi nuovamente per sincronizzare.');return;}
+        showToast(data.successo?'Scadenza sincronizzata!':'Operazione bloccata: controlla la coda.');
+        replayScanQueue();return;
+      }
       if(data.successo){if(data.risultato&&data.risultato.prodottoTrovato===false&&!skippedIdentify){openScanIdentify(get('barcode').value,true);return;}returnToScanner('Scadenza inviata al PC!');return;}
       if(String(data.messaggio).includes('MRV_AUTH_REQUIRED')){lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
-      get('save').disabled=false;get('save').textContent='RIPROVA SALVATAGGIO';
-      showToast(data.messaggio||'Errore durante il salvataggio.');
+      returnToScanner('Operazione in coda bloccata: '+(data.messaggio||'errore durante il salvataggio.'));
     });
 
     // AVVIO FOTOCAMERA
@@ -688,7 +741,7 @@ const expiry =
 
     // TORNA ALLO SCANNER DAL MODULO
     document.getElementById('back').addEventListener('click', () => {
-      if(saving||identifyPending)return;
+      if(saving||identifyPending||scanReplay)return;
       returnToScanner('');
     });
 
