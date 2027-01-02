@@ -124,6 +124,13 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     }
 
     .hidden { display: none !important; }
+    .identify-dialog{position:fixed;inset:0;z-index:90;background:#000b;display:flex;align-items:center;justify-content:center;padding:18px}
+    .identify-box{width:min(420px,100%);max-height:90dvh;overflow:auto;background:#182438;color:#fff;border:1px solid #536a88;border-radius:20px;padding:20px;box-shadow:0 20px 70px #000b}
+    .identify-box h3{margin:0 0 10px;color:#ffbd66}.identify-box p{font-size:13px;line-height:1.5;margin:0 0 14px}
+    .identify-box button{width:100%;margin-top:10px}
+    #scan-lookup{font-size:12px;color:#b9c9de;margin:10px 0}
+    #scan-identify-feedback{font-size:12px;color:#ffadad;min-height:12px;margin-top:8px}
+
 
     .barcode-display {
       padding: 15px;
@@ -224,7 +231,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
       <p>Verifica i dati e completa la registrazione.</p>
 
-      <div class="barcode-display" id="barcode-display"></div>
+      <div class="barcode-display" id="barcode-display"></div><div id="scan-lookup" role="status"></div>
 
       <form id="registration-form">
 
@@ -234,31 +241,31 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 <div class="date-fields">
   <input
-    type="number"
+    type="text"
     id="expiry-day"
     placeholder="GG"
-    min="1"
-    max="31"
+    maxlength="2"
+    pattern="[0-9]{1,2}"
     inputmode="numeric"
     required
   >
 
   <input
-    type="number"
+    type="text"
     id="expiry-month"
     placeholder="MM"
-    min="1"
-    max="12"
+    maxlength="2"
+    pattern="[0-9]{1,2}"
     inputmode="numeric"
     required
   >
 
   <input
-    type="number"
+    type="text"
     id="expiry-year"
     placeholder="AAAA"
-    min="2026"
-    max="2100"
+    maxlength="4"
+    pattern="[0-9]{4,4}"
     inputmode="numeric"
     required
   >
@@ -305,6 +312,19 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
   </div>
 
+  <div id="scan-identify" class="identify-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="scan-identify-title">
+    <div class="identify-box">
+      <h3 id="scan-identify-title">Prodotto non identificato</h3>
+      <p>Barcode <strong id="scan-identify-code"></strong>. Inserisci nome e marca per riconoscerlo anche nelle prossime registrazioni.</p>
+      <form id="scan-identify-form">
+        <label for="scan-identify-name">NOME PRODOTTO</label><input id="scan-identify-name" maxlength="250" required>
+        <label for="scan-identify-brand">MARCA</label><input id="scan-identify-brand" maxlength="150" required>
+        <div id="scan-identify-feedback" role="alert"></div>
+        <button type="submit" class="save-button" id="scan-identify-save">IDENTIFICA PRODOTTO</button>
+        <button type="button" id="scan-identify-skip">Continua senza identificare</button>
+      </form>
+    </div>
+  </div>
   <div id="toast"></div>
 
   <!-- Ogni richiesta usa un iframe distinto, creato dal codice. -->
@@ -326,7 +346,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
     let reader = null;
     let controls = null;
-    let saving = false;
+    let saving = false, lookupPending=false, identifyPending=false, identifyAfterSave=false, skippedIdentify=false;
     let toastTimer = null;
 
     const authKey='mrv_cuneo_scanner_session_v2';
@@ -383,7 +403,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       }
     }
     function lockScanner(message){
-      scanToken='';saveToken('',false);stopScanner();saving=false;clearTransport();
+      scanToken='';saveToken('',false);stopScanner();saving=false;lookupPending=false;identifyPending=false;identifyAfterSave=false;get('scan-identify').classList.add('hidden');get('scan-identify-form').reset();clearTransport();
       get('scanner-auth').classList.remove('hidden');get('scanner-logout').classList.add('hidden');
       scannerScreen.classList.add('hidden');formScreen.classList.add('hidden');
       get('scanner-login-submit').disabled=false;get('scanner-password').value='';get('scanner-auth-status').textContent=message||'';get('back').disabled=false;
@@ -441,6 +461,40 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       }, 3000);
     }
 
+    const dateSegments=[['expiry-day',2,1,31,'expiry-month'],['expiry-month',2,1,12,'expiry-year'],['expiry-year',4,2026,2100,'quantity']];
+    dateSegments.forEach(([id,length,min,max,next])=>{
+      get(id).addEventListener('input',()=>{
+        const el=get(id);el.value=el.value.replace(/[^0-9]/g,'').slice(0,length);
+        if(el.value.length===length&&Number(el.value)>=min&&Number(el.value)<=max)get(next).focus();
+      });
+    });
+    function openScanIdentify(barcode,afterSave=false){
+      identifyAfterSave=afterSave;
+      get('scan-identify-form').reset();get('scan-identify-code').textContent=barcode;
+      get('scan-identify-feedback').textContent='';get('scan-identify-save').disabled=false;get('scan-identify-skip').disabled=false;
+      get('scan-identify').classList.remove('hidden');
+      get('save').disabled=true;
+    }
+    function finishScanIdentify(message){
+      get('scan-identify').classList.add('hidden');get('scan-identify-form').reset();
+      if(identifyAfterSave){identifyAfterSave=false;returnToScanner(message||'Scadenza inviata al PC!');}
+      else{get('save').disabled=false;get('expiry-day').focus();}
+    }
+    get('scan-identify-skip').addEventListener('click',()=>{skippedIdentify=true;finishScanIdentify('');});
+    get('scan-identify-form').addEventListener('submit',e=>{
+      e.preventDefault();if(identifyPending||!scanToken)return;
+      identifyPending=true;get('scan-identify-save').disabled=true;get('scan-identify-skip').disabled=true;
+      get('scan-identify-feedback').textContent='Salvataggio…';
+      postScanner({action:'identify',token:scanToken,barcode:get('scan-identify-code').textContent,nomeProdotto:get('scan-identify-name').value.trim(),marca:get('scan-identify-brand').value.trim()},()=>{
+        identifyPending=false;get('scan-identify-save').disabled=false;get('scan-identify-skip').disabled=false;get('scan-identify-feedback').textContent='Nessuna conferma. Riprova o continua senza identificare.';
+      });
+    });
+    function lookupScanProduct(barcode){
+      lookupPending=true;get('save').disabled=true;get('scan-lookup').textContent='Verifica barcode…';
+      postScanner({action:'lookup',token:scanToken,barcode},()=>{
+        lookupPending=false;get('save').disabled=false;get('scan-lookup').textContent='Verifica non disponibile: puoi comunque salvare.';
+      });
+    }
     // MOSTRA IL MODULO DOPO LA SCANSIONE
     function showRegistrationForm(barcode) {
       if(!scanToken||saving||!formScreen.classList.contains('hidden'))return;
@@ -469,11 +523,14 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       document.getElementById('save').textContent = 'SALVA';
 
       document.getElementById('expiry-day').focus();
+      skippedIdentify=false;lookupScanProduct(barcode);
     }
 
     // TORNA ALLA SCHERMATA SCANNER
     function returnToScanner(message) {
-      registrationForm.reset();
+      if(lookupPending){clearTransport();lookupPending=false;}
+      get('scan-identify').classList.add('hidden');
+      registrationForm.reset();get('scan-lookup').textContent='';
 
       formScreen.classList.add('hidden');
       scannerScreen.classList.remove('hidden');
@@ -489,7 +546,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     registrationForm.addEventListener('submit', function(event) {
       event.preventDefault();
 
-      if (saving || !scanToken) return;
+      if (saving || lookupPending || identifyPending || !scanToken || !get('scan-identify').classList.contains('hidden')) return;
 
       const barcode = document.getElementById('barcode').value;
       const day = Number(document.getElementById('expiry-day').value);
@@ -500,6 +557,7 @@ const year = Number(document.getElementById('expiry-year').value);
 const date = new Date(Date.UTC(year, month - 1, day));
 
 if (
+  year < 2026 || year > 2100 ||
   date.getUTCFullYear() !== year ||
   date.getUTCMonth() !== month - 1 ||
   date.getUTCDate() !== day
@@ -544,7 +602,7 @@ const expiry =
       // Apps Script HtmlService può rispondere da un iframe interno googleusercontent.
       if(!/^https:\/\/(?:script\.google\.com|(?:[a-z0-9-]+-)?script\.googleusercontent\.com)$/i.test(event.origin))return;
       const data=event.data;
-      if(!data||!activeRequest||data.nonce!==activeRequest||!['MRV_LOGIN_RESULT','MRV_SAVE_RESULT','MRV_LOGOUT_RESULT'].includes(data.type))return;
+      if(!data||!activeRequest||data.nonce!==activeRequest||!['MRV_LOGIN_RESULT','MRV_SAVE_RESULT','MRV_LOGOUT_RESULT','MRV_LOOKUP_RESULT','MRV_IDENTIFY_RESULT'].includes(data.type))return;
       clearTransport();
       if(data.type==='MRV_LOGOUT_RESULT')return;
       if(data.type==='MRV_LOGIN_RESULT'){
@@ -552,8 +610,28 @@ const expiry =
         if(data.successo)unlockScanner(data,loginRemember);else lockScanner(String(data.messaggio||'Accesso non riuscito').replace('MRV_AUTH_REQUIRED','Accedi per continuare.'));
         return;
       }
+      if(data.type==='MRV_LOOKUP_RESULT'){
+        lookupPending=false;get('save').disabled=false;
+        if(!data.successo){
+          if(String(data.messaggio).includes('MRV_AUTH_REQUIRED')){lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
+          get('scan-lookup').textContent='Verifica non disponibile: puoi comunque salvare.';return;
+        }
+        const r=data.risultato;
+        get('scan-lookup').textContent=r.trovato?'✓ '+r.descrizione:'Barcode non riconosciuto';
+        if(!r.trovato)openScanIdentify(get('barcode').value);
+        return;
+      }
+      if(data.type==='MRV_IDENTIFY_RESULT'){
+        identifyPending=false;get('scan-identify-save').disabled=false;get('scan-identify-skip').disabled=false;
+        if(!data.successo){
+          if(String(data.messaggio).includes('MRV_AUTH_REQUIRED')){lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
+          get('scan-identify-feedback').textContent=data.messaggio||'Identificazione non riuscita.';return;
+        }
+        get('scan-lookup').textContent='✓ '+data.risultato.nomeProdotto;
+        finishScanIdentify('Scadenza inviata al PC · prodotto identificato!');return;
+      }
       if(!saving)return;saving=false;get('back').disabled=false;
-      if(data.successo){returnToScanner('Scadenza inviata al PC!');return;}
+      if(data.successo){if(data.risultato&&data.risultato.prodottoTrovato===false&&!skippedIdentify){openScanIdentify(get('barcode').value,true);return;}returnToScanner('Scadenza inviata al PC!');return;}
       if(String(data.messaggio).includes('MRV_AUTH_REQUIRED')){lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
       get('save').disabled=false;get('save').textContent='RIPROVA SALVATAGGIO';
       showToast(data.messaggio||'Errore durante il salvataggio.');
@@ -610,7 +688,7 @@ const expiry =
 
     // TORNA ALLO SCANNER DAL MODULO
     document.getElementById('back').addEventListener('click', () => {
-      if(saving)return;
+      if(saving||identifyPending)return;
       returnToScanner('');
     });
 
