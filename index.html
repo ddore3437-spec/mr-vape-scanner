@@ -179,7 +179,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   text-align: center;
   padding: 15px 5px;
 }
-  </style>
+  .scanner-remember{display:flex;align-items:center;gap:8px;margin:12px 0}.scanner-remember input{width:18px;height:18px;margin:0}#scanner-auth input:not([type=checkbox]){width:100%;margin-bottom:12px}#scanner-logout{font-size:12px;padding:10px;margin-bottom:12px}
+</style>
 </head>
 
 <body>
@@ -189,8 +190,9 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     <h2>MR. VAPE</h2>
     <p>SCANNER BARCODE</p>
 
+<section id="scanner-auth"><h3>Accesso punto vendita</h3><form id="scanner-auth-form"><label for="scanner-user">NOME UTENTE</label><input id="scanner-user" autocomplete="username" required><label for="scanner-password">PASSWORD</label><input id="scanner-password" type="password" autocomplete="current-password" required><label class="scanner-remember"><input id="scanner-remember" type="checkbox"> Ricordami per 30 giorni</label><button id="scanner-login-submit" type="submit">ACCEDI</button><p id="scanner-auth-status" role="status"></p></form></section><button id="scanner-logout" class="secondary hidden" type="button">ESCI</button>
     <!-- SCHERMATA SCANNER -->
-    <section id="scanner-screen">
+    <section id="scanner-screen" class="hidden">
 
       <video id="video" playsinline muted></video>
 
@@ -334,6 +336,58 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     let saving = false;
     let toastTimer = null;
 
+    const authKey='mrv_cuneo_scanner_session_v2';
+    let scanToken='', activeRequest='', requestTimer=null;
+    const get=id=>document.getElementById(id);
+    function saveToken(token,remember){
+      try{localStorage.removeItem(authKey);sessionStorage.removeItem(authKey);if(token)(remember?localStorage:sessionStorage).setItem(authKey,token);}catch(e){}
+    }
+    function readToken(){
+      try{return localStorage.getItem(authKey)||sessionStorage.getItem(authKey)||'';}catch(e){return '';}
+    }
+    function nonce(){
+      return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+    }
+    function postScanner(values,onTimeout){
+      const request=nonce();activeRequest=request;values.nonce=request;
+      clearTimeout(requestTimer);
+      const f=document.createElement('form');f.method='POST';f.action=SCRIPT_URL;f.target='result-frame';f.acceptCharset='UTF-8';
+      for(const [name,value] of Object.entries(values)){const i=document.createElement('input');i.type='hidden';i.name=name;i.value=value;f.appendChild(i);}
+      document.body.appendChild(f);f.submit();f.remove();
+      requestTimer=setTimeout(()=>{if(activeRequest===request){activeRequest='';onTimeout();}},25000);
+    }
+    function lockScanner(message){
+      scanToken='';saveToken('',false);stopScanner();saving=false;clearTimeout(requestTimer);activeRequest='';
+      get('scanner-auth').classList.remove('hidden');get('scanner-logout').classList.add('hidden');
+      scannerScreen.classList.add('hidden');formScreen.classList.add('hidden');
+      get('scanner-login-submit').disabled=false;get('scanner-password').value='';get('scanner-auth-status').textContent=message||'';
+    }
+    function unlockScanner(data,remember){
+      scanToken=data.token;
+      if(remember!==null)saveToken(scanToken,remember);
+      get('scanner-password').value='';get('scanner-auth').classList.add('hidden');get('scanner-logout').classList.remove('hidden');
+      const select=get('operator');select.replaceChildren(new Option('Seleziona operatore',''));
+      (data.operatori||[]).forEach(name=>select.add(new Option(name,name)));
+      returnToScanner('');
+    }
+    let loginRemember=null;
+    get('scanner-auth-form').addEventListener('submit',e=>{
+      e.preventDefault();get('scanner-login-submit').disabled=true;get('scanner-auth-status').textContent='Accesso in corso...';
+      loginRemember=get('scanner-remember').checked;
+      const payload={action:'login',username:get('scanner-user').value.trim(),password:get('scanner-password').value,remember:String(loginRemember)};
+      get('scanner-password').value='';
+      postScanner(payload,()=>{get('scanner-login-submit').disabled=false;get('scanner-auth-status').textContent='Nessuna risposta. Riprova.';});
+    });
+    get('scanner-logout').addEventListener('click',()=>{
+      const token=scanToken;lockScanner('Disconnessione effettuata.');
+      if(token)postScanner({action:'logout',token},()=>{});
+    });
+    function bootScanner(){
+      const token=readToken();if(!token)return;
+      loginRemember=null;get('scanner-login-submit').disabled=true;get('scanner-auth-status').textContent='Verifica accesso...';
+      postScanner({action:'verify',token},()=>lockScanner('Accedi per continuare.'));
+    }
+
     // ARRESTA LA FOTOCAMERA
     function stopScanner() {
       if (controls) {
@@ -363,6 +417,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
     // MOSTRA IL MODULO DOPO LA SCANSIONE
     function showRegistrationForm(barcode) {
+      if(!scanToken)return;
       barcode = String(barcode || '').trim();
 
       if (!barcode) {
@@ -386,7 +441,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
       document.getElementById('save').disabled = false;
       document.getElementById('save').textContent = 'SALVA';
 
-      document.getElementById('expiry').focus();
+      document.getElementById('expiry-day').focus();
     }
 
     // TORNA ALLA SCHERMATA SCANNER
@@ -407,7 +462,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     registrationForm.addEventListener('submit', function(event) {
       event.preventDefault();
 
-      if (saving) return;
+      if (saving || !scanToken) return;
 
       const barcode = document.getElementById('barcode').value;
       const day = Number(document.getElementById('expiry-day').value);
@@ -451,73 +506,34 @@ const expiry =
       saveButton.disabled = true;
       saveButton.textContent = 'SALVATAGGIO...';
 
-      const form = document.createElement('form');
-
-      form.method = 'POST';
-      form.action = SCRIPT_URL;
-      form.target = 'result-frame';
-      form.acceptCharset = 'UTF-8';
-
-      const values = {
-        barcode: barcode,
-        dataScadenza: expiry,
-        quantita: quantity,
-        operatore: operator
-      };
-
-      Object.entries(values).forEach(([name, value]) => {
-        const input = document.createElement('input');
-
-        input.type = 'hidden';
-        input.name = name;
-        input.value = value;
-
-        form.appendChild(input);
+      postScanner({action:'save',token:scanToken,barcode,dataScadenza:expiry,quantita:quantity,operatore:operator},()=>{
+        saving=false;saveButton.disabled=false;saveButton.textContent='VERIFICA E RIPROVA';
+        showToast('Nessuna conferma. Controlla se la registrazione è già presente prima di riprovare.');
       });
-
-      document.body.appendChild(form);
-      form.submit();
-      form.remove();
-
-      // TIMEOUT DI SICUREZZA
-      setTimeout(() => {
-        if (saving) {
-          saving = false;
-          saveButton.disabled = false;
-          saveButton.textContent = 'RIPROVA SALVATAGGIO';
-
-          showToast(
-            'Nessuna conferma ricevuta. Verifica la connessione e riprova.'
-          );
-        }
-      }, 20000);
     });
 
-    // RICEZIONE DELLA RISPOSTA DA APPS SCRIPT
-    window.addEventListener('message', function(event) {
-
-      const data = event.data;
-
-      if (!data || data.type !== 'MRV_SAVE_RESULT') return;
-
-      if (!saving) return;
-
-      saving = false;
-
-      if (data.successo) {
-        returnToScanner('Scadenza inviata al PC!');
-      } else {
-        const saveButton = document.getElementById('save');
-
-        saveButton.disabled = false;
-        saveButton.textContent = 'RIPROVA SALVATAGGIO';
-
-        showToast(data.messaggio || 'Errore durante il salvataggio.');
+    window.addEventListener('message',function(event){
+      // Apps Script HtmlService può rispondere da un iframe interno googleusercontent.
+      if(!/^https:\/\/(?:script\.google\.com|(?:[a-z0-9-]+-)?script\.googleusercontent\.com)$/i.test(event.origin))return;
+      const data=event.data;
+      if(!data||!activeRequest||data.nonce!==activeRequest||!['MRV_LOGIN_RESULT','MRV_SAVE_RESULT','MRV_LOGOUT_RESULT'].includes(data.type))return;
+      activeRequest='';clearTimeout(requestTimer);
+      if(data.type==='MRV_LOGOUT_RESULT')return;
+      if(data.type==='MRV_LOGIN_RESULT'){
+        get('scanner-login-submit').disabled=false;
+        if(data.successo)unlockScanner(data,loginRemember);else lockScanner(String(data.messaggio||'Accesso non riuscito').replace('MRV_AUTH_REQUIRED','Accedi per continuare.'));
+        return;
       }
+      if(!saving)return;saving=false;
+      if(data.successo){returnToScanner('Scadenza inviata al PC!');return;}
+      if(String(data.messaggio).includes('MRV_AUTH_REQUIRED')){lockScanner('Sessione scaduta. Accedi nuovamente.');return;}
+      get('save').disabled=false;get('save').textContent='RIPROVA SALVATAGGIO';
+      showToast(data.messaggio||'Errore durante il salvataggio.');
     });
 
     // AVVIO FOTOCAMERA
     document.getElementById('start').addEventListener('click', async () => {
+      if(!scanToken)return;
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Fotocamera non disponibile in questo browser.');
@@ -569,6 +585,7 @@ const expiry =
       returnToScanner('');
     });
 
+    bootScanner();
   </script>
 
 </body>
